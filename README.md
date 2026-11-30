@@ -14,8 +14,8 @@ own transient failures the same way.
   whether an upstream HTTP status (408, 425, 429, 500 to 530, Cloudflare origin
   errors included) or a thrown error (a `status` property, a fetch network
   failure, a `TimeoutError` or `AbortError`, also through `cause` and
-  `AggregateError`) is worth another try. `groupCloudflareErrors` treats these
-  as transient too.
+  `AggregateError`) is worth another try. `groupCloudflareErrors` groups these
+  apart from Cloudflare's own errors.
 - **`retryDurableObject(run, options?)`** / **`isRetryableDOError(error)`**:
   the same for Durable Object calls, honouring the runtime's `retryable` and
   `overloaded` flags.
@@ -24,8 +24,13 @@ own transient failures the same way.
 - **`groupCloudflareErrors(event, hint)`**: a Sentry `beforeSend` step. It
   strips Cloudflare's per-occurrence `reference = ...` from the message (kept
   as the `cf_reference` tag) and fingerprints any transient error that survived
-  the retries as `cloudflare-transient`. Without it, GlitchTip opened one issue
-  per failed request, since every message was unique.
+  the retries. D1, Queues, R2 and Durable Object errors share
+  `cloudflare-transient`. An outside service's gets `origin-transient`, the
+  error's name and its status (or `TimeoutError`, `AbortError`, `network`), so a
+  GitHub 522 and a 503 are separate issues. "Network connection lost" always
+  counts as Cloudflare's, since its message cannot say who threw it. Without
+  grouping, GlitchTip opened one issue per failed request, since every message
+  was unique.
 
 ## Install
 
