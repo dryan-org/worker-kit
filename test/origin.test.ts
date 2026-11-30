@@ -96,14 +96,97 @@ describe("isTransientOriginError", () => {
 });
 
 describe("groupCloudflareErrors with origin errors", () => {
-  it("fingerprints a transient origin error", () => {
-    const error = Object.assign(new Error("upstream said 503"), {
-      status: 503,
+  const fingerprintOf = (error: unknown) =>
+    groupCloudflareErrors<SentryEventLike>({}, { originalException: error })
+      .fingerprint;
+  const named = (name: string, message: string, extra: object = {}) =>
+    Object.assign(new Error(message), { name, ...extra });
+  const github = (status: number, body = "") =>
+    named("GitHubApiError", `GitHub GET /pulls/13 -> ${status}: ${body}`, {
+      status,
     });
-    const event = groupCloudflareErrors<SentryEventLike>(
-      { exception: { values: [{ type: "Error", value: error.message }] } },
-      { originalException: error },
+
+  it("groups an origin error by name and status, not by message", () => {
+    expect(fingerprintOf(github(522, "a"))).toEqual([
+      "origin-transient",
+      "GitHubApiError",
+      "522",
+    ]);
+    expect(fingerprintOf(github(522, "b"))).toEqual(
+      fingerprintOf(github(522, "a")),
     );
-    expect(event.fingerprint).toEqual(TRANSIENT_FINGERPRINT);
+    expect(fingerprintOf(github(503))).not.toEqual(fingerprintOf(github(522)));
+  });
+
+  it("does not read an upstream's message as a Cloudflare one", () => {
+    expect(fingerprintOf(github(503, "Service Unavailable"))).toEqual([
+      "origin-transient",
+      "GitHubApiError",
+      "503",
+    ]);
+  });
+
+  it("leaves a persistent status alone, whatever its message says", () => {
+    expect(fingerprintOf(github(404, "Service Unavailable"))).toBeUndefined();
+  });
+
+  it("groups a timeout and a failed fetch", () => {
+    expect(fingerprintOf(named("TimeoutError", "timed out"))).toEqual([
+      "origin-transient",
+      "TimeoutError",
+      "TimeoutError",
+    ]);
+    expect(fingerprintOf(new TypeError("fetch failed"))).toEqual([
+      "origin-transient",
+      "TypeError",
+      "network",
+    ]);
+  });
+
+  it("keeps a lost network connection with Cloudflare", () => {
+    const lost = new TypeError("Network connection lost.");
+    expect(fingerprintOf(lost)).toEqual(TRANSIENT_FINGERPRINT);
+    expect(fingerprintOf(new Error("wrapped", { cause: lost }))).toEqual(
+      TRANSIENT_FINGERPRINT,
+    );
+  });
+
+  it("follows the cause of a wrapper with no status", () => {
+    const wrapper = named("UpstreamError", "nws failed", {
+      status: null,
+      cause: named("TimeoutError", "timed out"),
+    });
+    expect(fingerprintOf(wrapper)).toEqual([
+      "origin-transient",
+      "TimeoutError",
+      "TimeoutError",
+    ]);
+  });
+
+  it("reads a status on a cause that is not an Error", () => {
+    expect(
+      fingerprintOf(new Error("wrapped", { cause: { status: 502 } })),
+    ).toEqual(["origin-transient", "Error", "502"]);
+  });
+
+  it("keeps the shared fingerprint of an AggregateError that agrees", () => {
+    expect(
+      fingerprintOf(new AggregateError([github(502), github(502)])),
+    ).toEqual(["origin-transient", "GitHubApiError", "502"]);
+  });
+
+  it("puts a mix of transient failures in one group", () => {
+    for (const other of [github(503), new Error("D1_ERROR: internal error")]) {
+      expect(fingerprintOf(new AggregateError([github(502), other]))).toEqual([
+        "origin-transient",
+        "mixed",
+      ]);
+    }
+  });
+
+  it("leaves an AggregateError with a real bug alone", () => {
+    expect(
+      fingerprintOf(new AggregateError([github(502), new Error("bug")])),
+    ).toBeUndefined();
   });
 });

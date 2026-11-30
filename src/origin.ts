@@ -15,13 +15,35 @@ export function isTransientOriginStatus(status: number): boolean {
 /** undici, workerd and browsers word a failed fetch differently. */
 const FETCH_FAILURE = /fetch failed|failed to fetch|network connection lost/i;
 
-function statusOf(error: object): number | undefined {
+export function statusOf(error: object): number | undefined {
   const { status, statusCode } = error as {
     status?: unknown;
     statusCode?: unknown;
   };
   if (typeof status === "number") return status;
   if (typeof statusCode === "number") return statusCode;
+  return undefined;
+}
+
+/**
+ * What makes this error itself an upstream blip, ignoring `cause` and
+ * `AggregateError` members: its transient status, its timeout or abort name, or
+ * "network" for a failed fetch. Undefined when it is none of those.
+ */
+export function originFailureOf(error: object): string | undefined {
+  const status = statusOf(error);
+  if (status !== undefined && isTransientOriginStatus(status)) {
+    return String(status);
+  }
+  const { name, message } = error as { name?: unknown; message?: unknown };
+  if (name === "TimeoutError" || name === "AbortError") return name;
+  if (
+    error instanceof TypeError &&
+    typeof message === "string" &&
+    FETCH_FAILURE.test(message)
+  ) {
+    return "network";
+  }
   return undefined;
 }
 
@@ -39,16 +61,6 @@ export function isTransientOriginError(error: unknown): boolean {
     );
   }
   if (typeof error !== "object" || error === null) return false;
-  const status = statusOf(error);
-  if (status !== undefined && isTransientOriginStatus(status)) return true;
-  const { name, message } = error as { name?: unknown; message?: unknown };
-  if (name === "TimeoutError" || name === "AbortError") return true;
-  if (
-    error instanceof TypeError &&
-    typeof message === "string" &&
-    FETCH_FAILURE.test(message)
-  ) {
-    return true;
-  }
+  if (originFailureOf(error) !== undefined) return true;
   return isTransientOriginError((error as { cause?: unknown }).cause);
 }
