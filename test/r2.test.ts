@@ -13,6 +13,7 @@ describe("isTransientR2Error", () => {
     "get: Service Unavailable (10043)",
     "put: Client disconnected (10054)",
     "put: Please reduce your concurrent request rate for the same object. (10058)",
+    "get: Reduce your rate of simultaneous reads on the same object. (10058)",
   ])("retries %s", (message) => {
     expect(isTransientR2Error(new Error(message))).toBe(true);
   });

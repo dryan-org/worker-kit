@@ -6,8 +6,9 @@ import { retryTransient, type RetryOptions } from "./retry.ts";
  * matches on message: the generic "internal error, try again" (10001), the
  * "look at cloudflarestatus.com" answer given when a request could not be
  * served (10043 and friends), a dropped client connection (10054) and the
- * rate limit (10058). A missing key is a null result, not an error, and a bad
- * argument or precondition is not on the list, so those throw straight through.
+ * rate limit (10058, worded one way for writes and another for reads). A
+ * missing key is a null result, not an error, and a bad argument or
+ * precondition is not on the list, so those throw straight through.
  *
  * New variants go here, once, and every Worker picks them up on the next bump.
  */
@@ -18,6 +19,7 @@ const TRANSIENT_R2 = [
   /service unavailable/i,
   /client disconnected/i,
   /reduce your concurrent request rate/i,
+  /reduce your rate of simultaneous reads/i,
 ];
 
 export function isTransientR2Error(error: unknown): boolean {
